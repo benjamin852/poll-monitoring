@@ -6,10 +6,10 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "start:validator": "node dist/validator-index.js",
+    "start:polling-monitor": "node dist/validator-index.js",
     "start:multi": "node dist/multi-validator-index.js",
     "dev": "ts-node src/index.ts",
-    "dev:validator": "ts-node src/validator-index.ts",
+    "dev:polling-monitor": "ts-node src/validator-index.ts",
     "dev:multi": "ts-node src/multi-validator-index.ts",
     "watch": "tsc -w"
   },

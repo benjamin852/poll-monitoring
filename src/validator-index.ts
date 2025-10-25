@@ -1,4 +1,4 @@
-import { ValidatorVotingMonitor } from './validator-monitor';
+import { ValidatorVotingMonitor } from './polling-monitor';
 import { config } from './config';
 
 function main() {
