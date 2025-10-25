@@ -19,12 +19,6 @@ export class Logger {
   private write(level: string, message: string): void {
     const logMessage = `[${this.getTimestamp()}] [${level}] ${message}`;
     console.log(logMessage);
-    
-    try {
-      fs.appendFileSync(this.logFile, logMessage + '\n');
-    } catch (error) {
-      console.error(`Failed to write to log file: ${error}`);
-    }
   }
 
   info(message: string): void {
@@ -41,7 +35,6 @@ export class Logger {
 
   alert(message: string): void {
     this.write('🚨 ALERT', message);
-    // Add custom alerting logic here
   }
 
   success(message: string): void {

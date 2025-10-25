@@ -1,6 +1,7 @@
 /**
- * Single Validator Monitor - Track validator's VoteEvents
- * Shows Yes (events array has data) or No (events array is empty)
+ * Multi Validator Monitor - Track multiple validators' VoteEvents
+ * Shows Yes (events array has data) or No (events array is empty) 
+ * TODO: add confirmation with axelarscan to verify yes/ no votes^
  */
 
 import WebSocket from 'ws';
@@ -9,6 +10,7 @@ import { Config, TendermintEvent, WebSocketMessage } from './types';
 import * as crypto from 'crypto';
 
 interface VoteRecord {
+  validator: string;
   pollId: string;
   blockHeight: string;
   timestamp: number;
@@ -18,24 +20,41 @@ interface VoteRecord {
   eventsCount?: number;
 }
 
-export class SingleValidatorMonitor {
+interface ValidatorStats {
+  address: string;
+  totalVotes: number;
+  yesVotes: number;
+  noVotes: number;
+  unknownVotes: number;
+  lastVoteTime?: number;
+}
+
+export class MultiValidatorMonitor {
   private ws: WebSocket | null = null;
   private logger: Logger;
   private config: Config;
-  private validatorAddress: string;
+  private validatorAddresses: Set<string>;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 10;
   private reconnectDelay = 5000;
   
   private votes: VoteRecord[] = [];
-  private totalVotes = 0;
-  private yesVotes = 0;
-  private noVotes = 0;
+  private validatorStats: Map<string, ValidatorStats> = new Map();
 
-  constructor(config: Config, validatorAddress: string) {
+  constructor(config: Config, validatorAddresses: string[]) {
     this.config = config;
-    this.validatorAddress = validatorAddress;
-    this.logger = new Logger(config.logFile.replace('.log', `_${validatorAddress.substring(0, 15)}.log`));
+    this.validatorAddresses = new Set(validatorAddresses);
+    this.logger = new Logger(config.logFile);
+    
+    validatorAddresses.forEach(addr => {
+      this.validatorStats.set(addr, {
+        address: addr,
+        totalVotes: 0,
+        yesVotes: 0,
+        noVotes: 0,
+        unknownVotes: 0
+      });
+    });
   }
 
   private decodeAttributes(attributes: TendermintEvent['attributes']): Record<string, string> {
@@ -52,7 +71,7 @@ export class SingleValidatorMonitor {
         
         decoded[key] = value;
       } catch (error) {
-        // Skip malformed attributes
+        this.logger.error(`Error decoding attributes: ${error}`);
       }
     }
     
@@ -123,16 +142,22 @@ export class SingleValidatorMonitor {
   }
 
   private async handleVote(attributes: Record<string, string>, blockHeight: string, txHash: string): Promise<void> {
-    if (attributes.voter !== this.validatorAddress) return;
+    const validator = attributes.voter;
+    if (!this.validatorAddresses.has(validator)) return;
     
     const pollId = attributes.poll;
     const voteData = await this.fetchVoteEventsData(txHash, pollId);
     
-    this.totalVotes++;
-    if (voteData.vote === 'Yes') this.yesVotes++;
-    if (voteData.vote === 'No') this.noVotes++;
+    // Update validator stats
+    const stats = this.validatorStats.get(validator)!;
+    stats.totalVotes++;
+    stats.lastVoteTime = Date.now();
+    if (voteData.vote === 'Yes') stats.yesVotes++;
+    else if (voteData.vote === 'No') stats.noVotes++;
+    else stats.unknownVotes++;
     
     this.votes.push({
+      validator,
       pollId,
       blockHeight,
       timestamp: Date.now(),
@@ -143,11 +168,11 @@ export class SingleValidatorMonitor {
     });
     
     const voteEmoji = voteData.vote === 'Yes' ? '✅' : voteData.vote === 'No' ? '❌' : '❓';
-    this.logger.success(`${voteEmoji} Vote #${this.totalVotes} - ${voteData.vote} - Poll: ${pollId}`);
+    const shortAddr = validator.substring(0, 20) + '...';
+    this.logger.success(`${voteEmoji} ${shortAddr} - ${voteData.vote} - Poll: ${pollId}`);
     if (voteData.chain) {
       this.logger.info(`   Chain: ${voteData.chain} | Events: ${voteData.eventsCount || 0}`);
     }
-    this.logger.info(`   Block: ${blockHeight} | TX: https://axelarscan.io/tx/${txHash}`);
   }
 
   private async subscribe(): Promise<void> {
@@ -163,7 +188,7 @@ export class SingleValidatorMonitor {
     };
 
     this.ws.send(JSON.stringify(subscription));
-    this.logger.info(`🔍 Filtering for validator: ${this.validatorAddress}`);
+    this.logger.info(`🔍 Monitoring ${this.validatorAddresses.size} validators`);
   }
 
   private async handleMessage(data: WebSocket.Data): Promise<void> {
@@ -171,7 +196,7 @@ export class SingleValidatorMonitor {
       const message: WebSocketMessage = JSON.parse(data.toString());
       
       if (message.result && !message.result.data) {
-        this.logger.success(`✅ Subscribed to votes from ${this.validatorAddress}`);
+        this.logger.success(`✅ Subscribed to vote events`);
         return;
       }
       
@@ -184,7 +209,6 @@ export class SingleValidatorMonitor {
         const txResult: any = message.result.data.value.TxResult;
         const events = txResult.result.events;
         
-        // Get transaction hash
         let txHash: string | undefined;
         const messageResult: any = message.result;
         if (messageResult.events?.['tx.hash']?.[0]) {
@@ -211,9 +235,9 @@ export class SingleValidatorMonitor {
 
   private connect(): void {
     this.logger.info('='.repeat(60));
-    this.logger.info('🔍 Single Validator Monitor - VoteEvents Tracker');
-    this.logger.info(`   Validator: ${this.validatorAddress}`);
-    this.logger.info(`   Connecting to: ${this.config.wsUrl}`);
+    this.logger.info('🔍 Multi Validator Monitor - VoteEvents Tracker');
+    this.logger.info(`Validators: ${this.validatorAddresses.size}`);
+    this.logger.info(`Connecting to: ${this.config.wsUrl}`);
     this.logger.info('='.repeat(60));
 
     this.ws = new WebSocket(this.config.wsUrl);
@@ -235,7 +259,7 @@ export class SingleValidatorMonitor {
     });
 
     this.ws.on('close', () => {
-      this.logger.warn('🔌 Connection closed');
+      this.logger.warn('Connection closed');
       this.reconnect();
     });
   }
@@ -246,6 +270,7 @@ export class SingleValidatorMonitor {
       process.exit(1);
     }
 
+    //TODO: review how necessary this is.
     this.reconnectAttempts++;
     const delay = this.reconnectDelay * this.reconnectAttempts;
     this.logger.info(`🔄 Reconnecting in ${delay / 1000}s...`);
@@ -256,36 +281,35 @@ export class SingleValidatorMonitor {
   private startPeriodicReporting(): void {
     setInterval(() => {
       this.printSummary();
-    }, 60000); // Every minute
+    }, 60000); // minute
   }
 
   private printSummary(): void {
     this.logger.info('\n' + '='.repeat(60));
-    this.logger.info(`📊 Validator Vote Summary`);
-    this.logger.info(`   ${this.validatorAddress}`);
+    this.logger.info(`📊 Multi Validator Summary`);
     this.logger.info('='.repeat(60));
-    this.logger.info(`Total votes: ${this.totalVotes}`);
-    this.logger.info(`✅ Yes votes (events present): ${this.yesVotes}`);
-    this.logger.info(`❌ No votes (empty events): ${this.noVotes}`);
+    this.logger.info('START');
     
-    if (this.votes.length > 0) {
-      const lastVote = this.votes[this.votes.length - 1];
-      const minutesAgo = Math.floor((Date.now() - lastVote.timestamp) / 60000);
-      this.logger.info(`\nLast vote: ${minutesAgo}m ago - ${lastVote.vote}`);
-      this.logger.info(`   Poll: ${lastVote.pollId}`);
-      this.logger.info(`   TX: https://axelarscan.io/tx/${lastVote.txHash}`);
+    const sortedStats = Array.from(this.validatorStats.values())
+      .sort((a, b) => b.totalVotes - a.totalVotes);
+    
+    sortedStats.forEach(stats => {
+      const shortAddr = stats.address.substring(0, 20) + '...';
+      const lastVote = stats.lastVoteTime 
+        ? `${Math.floor((Date.now() - stats.lastVoteTime) / 60000)}m ago`
+        : 'never';
       
-      this.logger.info(`\n📋 Recent votes (last 10):`);
-      this.votes.slice(-10).reverse().forEach((v, i) => {
-        const ago = Math.floor((Date.now() - v.timestamp) / 60000);
-        const voteEmoji = v.vote === 'Yes' ? '✅' : v.vote === 'No' ? '❌' : '❓';
-        this.logger.info(`  ${i + 1}. ${voteEmoji} ${v.vote} - Poll ${v.pollId} (${ago}m ago)`);
-        this.logger.info(`     Chain: ${v.chain || 'N/A'} | Events: ${v.eventsCount || 0}`);
-      });
-    } else {
-      this.logger.info('No votes recorded yet');
-    }
+      this.logger.info(`\n${shortAddr}`);
+      this.logger.info(`  Total: ${stats.totalVotes} | ✅ ${stats.yesVotes} | ❌ ${stats.noVotes} | ❓ ${stats.unknownVotes}`);
+      this.logger.info(`  Last vote: ${lastVote}`);
+    });
     
+    const totalVotes = sortedStats.reduce((sum, s) => sum + s.totalVotes, 0);
+    const totalYes = sortedStats.reduce((sum, s) => sum + s.yesVotes, 0);
+    const totalNo = sortedStats.reduce((sum, s) => sum + s.noVotes, 0);
+    
+    this.logger.info(`\n📈 Overall: ${totalVotes} votes | ✅ ${totalYes} | ❌ ${totalNo}`);
+    this.logger.info('END');
     this.logger.info('='.repeat(60) + '\n');
   }
 

@@ -7,12 +7,10 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "start:validator": "node dist/validator-index.js",
-    "start:combined": "node dist/combined-index.js",
-    "start:single": "node dist/single-validator-index.js",
+    "start:multi": "node dist/multi-validator-index.js",
     "dev": "ts-node src/index.ts",
     "dev:validator": "ts-node src/validator-index.ts",
-    "dev:combined": "ts-node src/combined-index.ts",
-    "dev:single": "ts-node src/single-validator-index.ts",
+    "dev:multi": "ts-node src/multi-validator-index.ts",
     "watch": "tsc -w"
   },
   "keywords": [

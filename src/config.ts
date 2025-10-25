@@ -12,10 +12,4 @@ export const config: Config = {
   
   // Log file location
   logFile: process.env.LOG_FILE || path.join(os.homedir(), 'axelar_poll_monitor.log'),
-  
-  // TODO: Slack webhook for alerts
-  // alertWebhook: process.env.ALERT_WEBHOOK,
-  
-  // TODO: Email for alerts
-  // alertEmail: process.env.ALERT_EMAIL,
 };
